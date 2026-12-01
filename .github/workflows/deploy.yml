@@ -1,0 +1,70 @@
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TRUNK_VERSION: v0.22.2
+      TRUNK_SHA256: 4a90216d93c553f3d8b7401fce0dee588e0fb1eb1c6a379ebac81fabe820f25b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install Trunk (checksum verified)
+        run: |
+          f=trunk-x86_64-unknown-linux-musl.tar.gz
+          curl -fsSLO "https://github.com/trunk-rs/trunk/releases/download/$TRUNK_VERSION/$f"
+          echo "$TRUNK_SHA256  $f" | sha256sum -c
+          mkdir -p "$HOME/.local/bin" && tar xzf "$f" -C "$HOME/.local/bin" trunk && rm "$f"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      - name: Build release bundle
+        run: trunk build --release --locked --public-url "/${{ github.event.repository.name }}/"
+      - name: Check bundle
+        run: |
+          test -s dist/index.html && test -s dist/assets/logo.png
+          size=$(gzip -c dist/*.wasm | wc -c)
+          echo "wasm gzip size: $size bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$size" -lt 400000
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

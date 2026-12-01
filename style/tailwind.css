@@ -1,0 +1,10 @@
+@import "tailwindcss" source(none);
+@source "../src/**/*.rs";
+@plugin "./daisyui.js" {
+  themes: light --default;
+}
+
+[data-theme="light"] {
+  --color-primary: #c8050f;
+  --color-primary-content: #ffffff;
+}
